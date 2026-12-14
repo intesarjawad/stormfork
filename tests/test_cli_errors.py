@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from stormfork.errors import UserError
 from stormfork.scores.fetch import collect_wn2
 from tests.scores.test_fetch_wn2 import FIXTURES, INIT, TOWNS
 from tests.test_cli import invoke
@@ -129,6 +130,73 @@ def test_verify_accepts_a_difference_below_the_tolerance(
 def test_debug_retains_the_original_exception(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     with pytest.raises(FileNotFoundError):
         invoke(monkeypatch, "--debug", "verify", str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    ("arguments", "failure"),
+    [
+        pytest.param(
+            ("scenarios", "taper", "storm", "--ibtracs", "missing.csv", "--init", "2020-06-01"),
+            (FileNotFoundError, 1, "missing.csv", "check the reported data or path and retry"),
+            id="scenarios-taper",
+        ),
+        pytest.param(
+            (
+                "perturb",
+                "missing.nc",
+                "--dry-run",
+                "--operation",
+                "relocate",
+                "--centre-lat",
+                "0",
+                "--centre-lon",
+                "180",
+                "--radius-km",
+                "400",
+            ),
+            (UserError, 2, "missing.nc", "supply a local NetCDF or Zarr path"),
+            id="perturb",
+        ),
+        pytest.param(
+            (
+                "track",
+                "missing.nc",
+                "--ibtracs",
+                "tracks.nc",
+                "--init",
+                "2020-06-01",
+                "--out",
+                "out.csv",
+            ),
+            (UserError, 2, "missing.nc", "supply a local NetCDF or Zarr path"),
+            id="track",
+        ),
+    ],
+)
+def test_debug_reraises_missing_input(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    arguments: tuple[str, ...],
+    failure: tuple[type[FileNotFoundError] | type[UserError], int, str, str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    exception_type, exit_code, missing_file, next_step = failure
+
+    with pytest.raises(SystemExit) as raised:
+        invoke(monkeypatch, *arguments)
+    assert raised.value.code == exit_code
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    error, hint = captured.err.splitlines()
+    assert error.startswith("error: ")
+    assert missing_file in error
+    assert hint == f"next: {next_step}"
+
+    with pytest.raises(exception_type) as original:
+        invoke(monkeypatch, "--debug", *arguments)
+    assert missing_file in str(original.value)
+    assert capsys.readouterr() == ("", "")
 
 
 def test_missing_taper_row_names_storm_and_time(
