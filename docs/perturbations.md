@@ -21,6 +21,56 @@ the first two pressure states. Datetime or timedelta coordinates, when present,
 must have a six-hour first interval in each input. Without time coordinates,
 I must supply the initial state and its six-hour forecast in that order.
 
+## Preview a relocation from the command line
+
+From the repository root, run the following commands to create a NetCDF file
+with a synthetic pressure low centred at 0° N, 180° E and an ocean-only land mask.
+
+```sh
+uv run python - <<'PY'
+import numpy as np
+import xarray as xr
+
+lat = np.arange(-10, 11)
+lon = np.arange(360)
+low = np.exp(-(lat[:, None] ** 2 + (lon - 180) ** 2) / 2)
+state = xr.Dataset(
+    {
+        "mean_sea_level_pressure": (("lat", "lon"), 101000 - 3000 * low),
+        "sea_surface_temperature": (("lat", "lon"), np.full(low.shape, 290.0)),
+        "land_sea_mask": (("lat", "lon"), np.zeros_like(low)),
+    },
+    coords={"lat": lat, "lon": lon},
+)
+state.to_netcdf("demo.nc", engine="scipy")
+PY
+
+uv run stormfork perturb demo.nc --dry-run --operation relocate \
+  --centre-lat 0 --centre-lon 180 --radius-km 400 --east-km 111.2
+```
+
+The command validates the edit and prints statistics without writing a new
+dataset or modifying `demo.nc`. The synthetic example prints the following lines.
+
+```text
+mean_sea_level_pressure: min=-1420.51 max=1420.47 mean=-1.15491e-14
+sea_surface_temperature: min=0 max=0 mean=0
+land_sea_mask: min=0 max=0 mean=0
+taper area: 457272 km²
+core land fraction: 0
+```
+
+- **Mean sea-level pressure** reports the minimum, maximum and grid mean of
+  the pressure change in Pa. The mean is near zero to floating-point precision.
+- **Sea surface temperature** reports the same statistics in K, all zero
+  because the relocation did not change SST.
+- **Land-sea mask** reports the change in land fraction, which is zero across
+  the grid.
+- **Taper area** sums the areas of grid cells whose centres are within 400 km
+  of the relocated centre.
+- **Core land fraction** is the area-weighted fraction of land inside the
+  relocated taper's inner half-radius.
+
 ## Figures
 
 `uv run python scripts/figures.py` draws every figure on this page into
